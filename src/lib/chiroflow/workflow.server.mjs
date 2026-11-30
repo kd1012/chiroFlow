@@ -11,6 +11,20 @@ export function slot(value,now=Date.now()){
  const t=[6,7].map(h=>wall+h*3600000).find(x=>local(x)===value); if(!t||t<=now||t>now+90*86400000)return null;
  return {id:crypto.randomUUID(),start:new Date(t).toISOString(),end:new Date(t+1800000).toISOString(),alternative:false};
 }
+// Parse explicitly supplied local timestamps independently of model output.
+export function explicitStart(input){
+ const text=String(input??'').trim();
+ const iso=text.match(/\b(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?:\s*(AM|PM))?\b/i);
+ const named=text.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\b/i);
+ if(!iso&&!named)return null;
+ const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
+ const pad=n=>String(n).padStart(2,'0');
+ const day=iso?iso[1]:`${named[3]}-${pad(months.indexOf(named[1].toLowerCase())+1)}-${pad(named[2])}`;
+ let hour=Number(iso?iso[2]:named[4]);const minute=iso?iso[3]:(named[5]||'00');const meridiem=iso?iso[4]:named[6];
+ if(meridiem){if(hour<1||hour>12)return 'invalid';hour=hour%12+(meridiem.toUpperCase()==='PM'?12:0);}
+ if(hour>23||Number(minute)>59)return 'invalid';
+ return `${day}T${pad(hour)}:${minute}`;
+}
 const overlap=(a,b)=>Date.parse(a.start)<Date.parse(b.end_time)&&Date.parse(a.end)>Date.parse(b.start_time);
 export function alternatives(requested,busy,now=Date.now()){
  const wall=Date.parse(local(requested.start)+'Z');const out=[];
@@ -33,10 +47,10 @@ export const nodes={
  async AwaitIntake(s){s.stage='Intake';return 'pause';},
  async AwaitScheduling(s){s.stage='Scheduling';return 'pause';},
  async Scheduling(s,t,input,confirmed,forceReferral=false){s.referrals=[];mark(s,'Scheduling');
-  if(!confirmed){const x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Extract a requested Calgary local date/time as YYYY-MM-DDTHH:MM or null, and intent as referral or book. Do not invent a time.',input);
+  if(!confirmed){const explicit=explicitStart(input);const x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Return exactly {"start": "YYYY-MM-DDTHH:MM" or null, "intent": "referral" or "book"}. Extract the requested Calgary local date/time into the key start. Use a 24-hour clock, no timezone suffix. Do not invent a time.',input);
    if(forceReferral||x.intent==='referral'||/\breferral\b|other clinics|nearby clinics/i.test(input)){s.options=[];return 'referral';}
    if(!s.patient){s.stage='Receptionist';s.message='Please provide the patient email before booking.';return 'wait';}
-   const o=slot(x.start);if(!o){s.options=[];s.message=askTime+' Appointments must be within 90 days.';return 'wait';}
+   const candidate=explicit??(typeof x.start==='string'?explicitStart(x.start):null);const o=slot(candidate);if(!o){s.options=[];s.message=candidate?'That date or time is outside our booking rules. '+askTime+' Appointments must be within 90 days.':askTime+' Appointments must be within 90 days.';return 'wait';}
    s.requested=o; if(await t.available(o)){s.options=[o];s.message='Your requested time is available. Select and confirm to book.';return 'available';}return 'unavailable';}
   const o=s.options.find(a=>a.id===confirmed);if(!o||!s.patient){s.message='Select a currently offered appointment.';return 'wait';}
   s.requested=o;
