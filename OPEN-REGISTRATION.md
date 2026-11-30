@@ -1,0 +1,9 @@
+# Open-registration update
+
+Replace src/components/chiroflow/shell.tsx and src/lib/chiroflow/backend.server.mjs. Copy supabase/open-registration.sql, tests/workflow.test.mjs and .env.example. Run the original setup.sql first if not already run, then run open-registration.sql once in Supabase SQL Editor. The migration is transactional and refuses to assign existing unowned records silently; it expects the original patient and appointment tables to be empty (as in a new project).
+
+Supabase Authentication → Sign In / Providers: allow new users to sign up, enable Email provider. For a temporary fictional-data academic demo, turning off Confirm email avoids the default SMTP restriction; accounts are not email-ownership verified in this mode. For verified public signup, enable confirmation and configure custom SMTP. Existing manually confirmed accounts continue to work. Set Site URL and exact redirect URL to the production website.
+
+Vercel environment variables: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY (publishable or legacy anon key), SUPABASE_SERVICE_ROLE_KEY (new secret or legacy service_role), OPENAI_API_KEY. Optional OPENAI_MODEL. No STAFF_EMAILS. Do not expose secret keys in client-side variables. Import the existing Git repository at root, keep existing vercel.json and build defaults (Other / framework null, bun install --frozen-lockfile, bun run build, automatic output). Deploy and visit /api/health, then sign up and test all four agents. Create another account to verify independent dashboard and appointment slots. No automatic sample records are seeded. Daily caps: 60 workflow requests per account and 300 total per UTC day, not a guaranteed monetary budget.
+
+17 mocked backend tests pass; changed TSX syntax check passed. No live PostgreSQL migration, full dependency-backed frontend build, real OpenAI or Supabase tests were run. Use fictional data only.

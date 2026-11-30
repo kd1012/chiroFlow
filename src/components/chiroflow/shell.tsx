@@ -1,5 +1,5 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import {
   Activity,
   LayoutDashboard,
@@ -22,7 +22,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { toast } from "sonner";
 export function BrandMark() {
   return (
     <div className="brand-mark">
@@ -35,6 +34,63 @@ export function ClinicShell({ children }: { children: ReactNode }) {
   const [mobile, setMobile] = useState(false);
   const [settings, setSettings] = useState(false);
   const [notifications, setNotifications] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [signup, setSignup] = useState(false);
+  const [authNotice, setAuthNotice] = useState("");
+  const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const key = (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY) as string | undefined;
+  useEffect(() => {
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    if (hash.has("access_token") || hash.has("error")) {
+      setAuthNotice(hash.has("error") ? "Confirmation link could not be verified. Request a fresh link or sign in if already confirmed." : "Email confirmed. Please sign in.");
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    const saved = sessionStorage.getItem("chiroflow_token");
+    if (!saved || !url || !key) { setReady(true); return; }
+    fetch(`${url}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${saved}` } })
+      .then(r => { if (r.ok) setToken(saved); else sessionStorage.removeItem("chiroflow_token"); })
+      .catch(() => setAuthError("Unable to verify session."))
+      .finally(() => setReady(true));
+  }, [url, key]);
+  async function signIn() {
+    if (!url || !key) { setAuthError("Supabase authentication is not configured."); return; }
+    setBusy(true); setAuthError(""); setAuthNotice("");
+    try {
+      if (signup) {
+        const redirect = encodeURIComponent(window.location.origin + "/");
+        const r = await fetch(`${url}/auth/v1/signup?redirect_to=${redirect}`, { method: "POST", headers: { apikey: key, "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim(), password }) });
+        const data = await r.json();
+        if (!r.ok) throw new Error(typeof data.msg === "string" ? data.msg : "Unable to create account. Check your details or try again later.");
+        if (data.access_token) { sessionStorage.setItem("chiroflow_token", data.access_token); setToken(data.access_token); }
+        else { setSignup(false); setAuthNotice("Check your email for a confirmation link, then return here and sign in. If you already have an account, sign in instead."); }
+        setPassword(""); return;
+      }
+      const r = await fetch(`${url}/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: key, "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+      const data = await r.json();
+      if (!r.ok || !data.access_token) throw new Error("Sign-in failed. Check your credentials.");
+      sessionStorage.setItem("chiroflow_token", data.access_token); setToken(data.access_token); setPassword("");
+    } catch (e) { setAuthError(e instanceof Error ? e.message : "Authentication failed"); }
+    finally { setBusy(false); }
+  }
+  if (!ready) return <main className="p-8">Verifying session…</main>;
+  if (!token) return <main className="grid min-h-screen place-items-center bg-background p-6">
+    <form className="panel w-full max-w-md space-y-5 p-8" onSubmit={e => { e.preventDefault(); void signIn(); }}>
+      <BrandMark/><h1 className="page-title">ChiroFlow AI</h1>
+      <p>{signup ? "Create your own private demo clinic workspace." : "Sign in to your clinic workspace."}</p>
+      <label className="block text-sm">Email<input className="mt-2 w-full rounded border p-3" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <label className="block text-sm">Password<input className="mt-2 w-full rounded border p-3" type="password" autoComplete={signup ? "new-password" : "current-password"} minLength={signup ? 8 : undefined} required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+      {authError && <p role="alert" className="text-destructive">{authError}</p>}
+      {authNotice && <p role="status" className="text-sm">{authNotice}</p>}
+      <Button className="w-full" disabled={busy || !url || !key}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</Button>
+      <Button type="button" variant="outline" className="w-full" disabled={busy} onClick={()=>{setSignup(v=>!v);setAuthError("");setAuthNotice("");setPassword("");}}>{signup ? "Already registered? Sign in" : "New here? Create an account"}</Button>
+      <p className="text-xs text-muted-foreground">Academic demo only. Use fictional patient information. Each account has a separate workspace.</p>
+      {(!url || !key) && <p>Authentication configuration is missing.</p>}
+    </form></main>;
   return (
     <div className="workspace">
       {mobile && (
@@ -117,16 +173,14 @@ export function ClinicShell({ children }: { children: ReactNode }) {
             <div className="patient-avatar teal">CF</div>
             <div className="flex-1">
               <p className="text-xs font-medium">Clinic workspace</p>
-              <p className="mt-1 text-[10px] text-sidebar-foreground/50">Preview session</p>
+              <p className="mt-1 text-[10px] text-sidebar-foreground/50">Authenticated staff</p>
             </div>
             <Button
               variant="ghost"
               size="icon"
               aria-label="Logout"
               title="Logout"
-              onClick={() =>
-                toast.info("No staff account is signed in. Authentication is not connected yet.")
-              }
+              onClick={() => { void fetch(`${url}/auth/v1/logout`, { method: "POST", headers: { apikey: key ?? "", Authorization: `Bearer ${token}` } }).catch(() => {}); sessionStorage.removeItem("chiroflow_token"); setToken(null); window.location.reload(); }}
             >
               <LogOut />
             </Button>
@@ -153,7 +207,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
             <span className="hidden text-xs text-muted-foreground sm:inline">Clinic workspace</span>
           </div>
           <div className="flex items-center gap-4">
-            <span className="status-pill neutral hidden sm:inline-flex">Demo workspace</span>
+            <span className="status-pill neutral hidden sm:inline-flex">Academic workspace</span>
             <Button
               variant="ghost"
               size="icon"
@@ -191,26 +245,25 @@ export function ClinicShell({ children }: { children: ReactNode }) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Workspace settings</DialogTitle>
-            <DialogDescription>Evergreen Chiropractic · Academic preview</DialogDescription>
+            <DialogDescription>Evergreen Chiropractic · Academic workspace</DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-3">
             {[
               "Staff authentication",
               "Patient database",
-              "LangGraph AI service",
-              "Google Calendar",
+              "OpenAI agent workflow",
+              "Supabase appointment calendar / OpenStreetMap",
             ].map((label) => (
               <div key={label} className="flex items-center justify-between border-b pb-4">
                 <span className="flex items-center gap-2">
                   <Plug size={16} />
                   {label}
                 </span>
-                <span className="status-pill neutral">Not connected</span>
+                <span className="status-pill neutral">{label === "Staff authentication" ? "Signed in" : "See service status"}</span>
               </div>
             ))}
             <p className="text-xs leading-relaxed text-muted-foreground">
-              No live patient information is stored. Bookings remain unavailable until the clinic
-              services are connected.
+              Use fictional patients only. The receptionist reports verified booking outcomes.
             </p>
           </div>
         </DialogContent>

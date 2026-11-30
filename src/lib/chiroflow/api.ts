@@ -7,10 +7,12 @@ export type WorkflowResult = {
   agents: Record<AgentName, AgentStatus>;
   patient: { name: string; kind: "new" | "returning" } | null;
   options: AppointmentOption[];
-  booking: { id: string; googleEventId: string; verified: boolean; confirmation: string } | null;
+  referrals?: { id: string; name: string; distanceKm: number; url: string }[];
+  trace?: { node: string; edge: string }[];
+  booking: { id: string; verified: boolean; confirmation: string } | null;
 };
 export function verifiedBooking(booking: WorkflowResult["booking"]) {
-  return Boolean(booking?.verified && booking.id && booking.googleEventId);
+  return Boolean(booking?.verified && booking.id);
 }
 export async function requestWorkflow(
   baseUrl: string,
@@ -22,9 +24,9 @@ export async function requestWorkflow(
     );
   const response = await fetch(`${baseUrl.replace(/\/$/, "")}/receptionist`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionStorage.getItem("chiroflow_token") ?? ""}` },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(90000),
   });
   if (!response.ok)
     throw new Error(`The AI service returned ${response.status}. ${await response.text()}`);
@@ -52,6 +54,6 @@ export async function requestWorkflow(
   )
     throw new Error("The AI service returned an invalid workflow response.");
   if (result.booking && !verifiedBooking(result.booking))
-    throw new Error("The booking could not be verified with Google Calendar. It is not confirmed.");
+    throw new Error("The booking could not be verified in Supabase. It is not confirmed.");
   return result;
 }

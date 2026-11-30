@@ -1,11 +1,3 @@
-# ChiroFlow AI frontend
+# ChiroFlow AI
 
-- [x] Branded dashboard with clearly labeled fictional records.
-- [x] Receptionist with waiting agents and honest disconnected states.
-- [x] Integration contracts without backend or authentication implementation.
-- [x] Verify navigation, controls, mobile layout and tests.
-
-## GitHub and Vercel handoff
-- [x] Add portable hosting configuration and transfer instructions.
-- [x] Prepare and inspect clean downloadable source contents.
-- [x] Run existing checks and document deployment limitations.
+Implemented in source: four OpenAI roles, custom conditional graph, verified database booking, staff auth, referral directory and live dashboard. Next: deploy and verify live providers; then record demo. Production roadmap: session refresh, administrative cancellation and retention controls, stronger identity verification and auditing, clinic-configurable hours, external directory caching, formal privacy/security review. Academic prototype only.

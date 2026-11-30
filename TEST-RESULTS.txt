@@ -1,0 +1,112 @@
+TAP version 13
+# Subtest: new patient consent and four independent AI agents
+ok 1 - new patient consent and four independent AI agents
+  ---
+  duration_ms: 6.762362
+  type: 'test'
+  ...
+# Subtest: returning patient skips intake; unavailable branch offers alternatives
+ok 2 - returning patient skips intake; unavailable branch offers alternatives
+  ---
+  duration_ms: 2.465184
+  type: 'test'
+  ...
+# Subtest: recheck prevents booking a newly occupied time
+ok 3 - recheck prevents booking a newly occupied time
+  ---
+  duration_ms: 0.616467
+  type: 'test'
+  ...
+# Subtest: forged option cannot book
+ok 4 - forged option cannot book
+  ---
+  duration_ms: 0.157697
+  type: 'test'
+  ...
+# Subtest: referral uses external records and rejects hallucinated IDs
+ok 5 - referral uses external records and rejects hallucinated IDs
+  ---
+  duration_ms: 0.449636
+  type: 'test'
+  ...
+# Subtest: directory outage is explicitly disclosed
+ok 6 - directory outage is explicitly disclosed
+  ---
+  duration_ms: 0.507442
+  type: 'test'
+  ...
+# Subtest: timezone, hours and invalid dates
+ok 7 - timezone, hours and invalid dates
+  ---
+  duration_ms: 0.547703
+  type: 'test'
+  ...
+# Subtest: database verification refuses wrong patient or slot
+ok 8 - database verification refuses wrong patient or slot
+  ---
+  duration_ms: 0.532189
+  type: 'test'
+  ...
+# Subtest: health and authorization
+ok 9 - health and authorization
+  ---
+  duration_ms: 24.47072
+  type: 'test'
+  ...
+# Subtest: directory normalization
+ok 10 - directory normalization
+  ---
+  duration_ms: 0.697348
+  type: 'test'
+  ...
+# Subtest: database uniqueness conflict cannot fabricate booking
+ok 11 - database uniqueness conflict cannot fabricate booking
+  ---
+  duration_ms: 0.550537
+  type: 'test'
+  ...
+# Subtest: retry uses existing verified reservation without duplicate write
+ok 12 - retry uses existing verified reservation without duplicate write
+  ---
+  duration_ms: 0.471098
+  type: 'test'
+  ...
+# Subtest: HTTP turn persistence, ownership and explicit branching
+ok 13 - HTTP turn persistence, ownership and explicit branching
+  ---
+  duration_ms: 5.642208
+  type: 'test'
+  ...
+# Subtest: OpenAI request is server-side JSON inference
+ok 14 - OpenAI request is server-side JSON inference
+  ---
+  duration_ms: 1.206613
+  type: 'test'
+  ...
+# Subtest: any confirmed account can access only its own database records
+ok 15 - any confirmed account can access only its own database records
+  ---
+  duration_ms: 2.589942
+  type: 'test'
+  ...
+# Subtest: workspace scope overrides forged owner on reads and writes
+ok 16 - workspace scope overrides forged owner on reads and writes
+  ---
+  duration_ms: 1.471161
+  type: 'test'
+  ...
+# Subtest: rate limit blocks workflow before any AI or database session work
+ok 17 - rate limit blocks workflow before any AI or database session work
+  ---
+  duration_ms: 1.600415
+  type: 'test'
+  ...
+1..17
+# tests 17
+# suites 0
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 156.632331

@@ -1,3 +1,5 @@
+> **Open-registration update:** Follow [OPEN-REGISTRATION.md](OPEN-REGISTRATION.md) for signup, database migration and environment variables. It supersedes any staff allowlist or legacy-only key instructions below.
+
 <!-- LOVABLE:BEGIN -->
 
 > [!IMPORTANT]
@@ -33,8 +35,8 @@ use the editor.
 
 ## Application architecture
 
-- Keep the two main views in TanStack file routes with a shared clinic shell; this avoids a second router.
-- Separate fictional dashboard fixtures from the FastAPI contract; demo records must never be evidence of real bookings.
-- Configure the future FastAPI endpoint through a public base URL without browser secrets and reject unverified booking results; credentials require a later authenticated integration.
-
-- Preserve Nitro platform auto-detection and omit a static output override on Vercel; TanStack Start needs server output as well as client assets.
+- Existing TanStack Start UI and Nitro/Vercel server entry; same-origin `/api/` endpoints.
+- Custom graph orchestrator with four independent OpenAI-backed roles and explicit conditional edges. Supabase is the source of truth for appointments.
+- OpenStreetMap provides referral directory data, not referral booking availability.
+- Do not put server credentials in VITE variables or browser code. Fictional patients only.
+- Preserve Nitro platform auto-detection and omit a static output override on Vercel.

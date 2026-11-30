@@ -62,7 +62,7 @@ function Receptionist() {
   const [result, setResult] = useState<WorkflowResult | null>(null);
   const [selection, setSelection] = useState("");
   const end = useRef<HTMLDivElement>(null);
-  const baseUrl = import.meta.env["VITE_CHIROFLOW_API_URL"] as string | undefined;
+  const baseUrl = "/api";
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [messages, loading]);
@@ -262,7 +262,7 @@ function Receptionist() {
                     >
                       <CalendarDays />
                       <span>
-                        {new Date(option.start).toLocaleString()}
+                        {new Date(option.start).toLocaleString("en-CA", { timeZone: "America/Edmonton" })}
                         <span className="mt-1 block text-[10px] text-muted-foreground">
                           {option.alternative ? "Alternative time" : "Available appointment"} · 30
                           minutes
@@ -296,11 +296,12 @@ function Receptionist() {
                   <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
                     {baseUrl
                       ? "Available times will appear after the scheduling agent checks the calendar."
-                      : "Google Calendar and the AI service are not connected."}
+                      : "The booking service is not connected."}
                   </p>
                 </div>
               </div>
             )}
+            {result?.referrals?.length ? <div className="mt-4 space-y-2"><h3 className="font-semibold">Nearby referral options</h3><p className="text-xs text-muted-foreground">OpenStreetMap contributors · Approximate straight-line distance from downtown Calgary · Availability not verified.</p>{result.referrals.map(r=><a key={r.id} href={r.url} target="_blank" rel="noreferrer" className="block rounded-md border p-3 text-sm hover:bg-muted">{r.name} · {r.distanceKm} km ↗</a>)}</div> : null}
             {result?.booking && verifiedBooking(result.booking) && (
               <div className="mt-4 rounded-md bg-success-soft p-4 text-success">
                 <p className="flex items-center gap-2 font-semibold">
@@ -319,13 +320,14 @@ function Receptionist() {
               <span className="text-xs text-muted-foreground">{completed} / 4</span>
             </div>
             <div className="mt-4 flex gap-1.5" aria-label={`${completed} of 4 agents completed`}>
-              {agents.map((a, i) => (
+              {agents.map((a) => (
                 <span
                   key={a.name}
-                  className={`h-1.5 flex-1 rounded-full ${i < completed ? "bg-primary" : "bg-muted"}`}
+                  className={`h-1.5 flex-1 rounded-full ${result?.agents[a.name] === "Completed" ? "bg-primary" : "bg-muted"}`}
                 />
               ))}
             </div>
+            {result?.trace?.length ? <p className="mt-3 text-xs text-muted-foreground">Latest route: {result.trace.slice(-3).map(t=>`${t.node}: ${t.edge}`).join(" → ")}</p> : null}
             <div className="mt-2">
               {agents.map((a) => {
                 const status = result?.agents[a.name as AgentName] ?? "Waiting";
@@ -377,9 +379,9 @@ function Receptionist() {
           <div className="flex gap-3 px-1 text-muted-foreground">
             <Plug size={18} className="mt-0.5 shrink-0" />
             <div>
-              <p className="text-xs font-medium">Connection pending</p>
+              <p className="text-xs font-medium">{baseUrl ? "Verified booking workflow" : "Connection pending"}</p>
               <p className="mt-1 text-[11px] leading-5">
-                No agents have run. No appointment is booked until verified by the clinic service.
+                Agent statuses reflect completed server steps. No appointment is booked until verified by the clinic service.
               </p>
             </div>
           </div>
