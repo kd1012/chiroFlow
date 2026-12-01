@@ -1,5 +1,6 @@
 // Explicit graph executor: named AI nodes, deterministic conditional edges and persisted turn state.
 const TZ='America/Edmonton';
+export const schedulingRevision='date-fix-v2';
 export const names=['Receptionist','Intake','Scheduling','Follow-up'];
 export const initial=()=>({stage:'Receptionist',agents:Object.fromEntries(names.map(n=>[n,'Waiting'])),patient:null,details:{},options:[],referrals:[],booking:null,message:'',trace:[]});
 const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -47,10 +48,12 @@ export const nodes={
  async AwaitIntake(s){s.stage='Intake';return 'pause';},
  async AwaitScheduling(s){s.stage='Scheduling';return 'pause';},
  async Scheduling(s,t,input,confirmed,forceReferral=false){s.referrals=[];mark(s,'Scheduling');
-  if(!confirmed){const explicit=explicitStart(input);const x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Return exactly {"start": "YYYY-MM-DDTHH:MM" or null, "intent": "referral" or "book"}. Extract the requested Calgary local date/time into the key start. Use a 24-hour clock, no timezone suffix. Do not invent a time.',input);
-   if(forceReferral||x.intent==='referral'||/\breferral\b|other clinics|nearby clinics/i.test(input)){s.options=[];return 'referral';}
+  if(!confirmed){const explicit=explicitStart(input);let x={};
+   // Preserve the Scheduling AI call, but never make an explicit timestamp depend on model output.
+   try{x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Return exactly {"start": "YYYY-MM-DDTHH:MM" or null, "intent": "referral" or "book"}. Extract the requested Calgary local date/time into the key start. Use a 24-hour clock, no timezone suffix. Do not invent a time.',input);}catch(e){if(explicit===null)throw e;trace(s,'Scheduling','explicit_date_fallback');}
+   if(forceReferral||/\breferral\b|other clinics|nearby clinics/i.test(input)||(explicit===null&&x?.intent==='referral')){s.options=[];return 'referral';}
    if(!s.patient){s.stage='Receptionist';s.message='Please provide the patient email before booking.';return 'wait';}
-   const candidate=explicit??(typeof x.start==='string'?explicitStart(x.start):null);const o=slot(candidate);if(!o){s.options=[];s.message=candidate?'That date or time is outside our booking rules. '+askTime+' Appointments must be within 90 days.':askTime+' Appointments must be within 90 days.';return 'wait';}
+   const candidate=explicit??(typeof x?.start==='string'?explicitStart(x.start):null);const o=slot(candidate);if(!o){s.options=[];s.message=candidate?'That date or time is outside our booking rules. '+askTime+' Appointments must be within 90 days.':askTime+' Appointments must be within 90 days.';return 'wait';}
    s.requested=o; if(await t.available(o)){s.options=[o];s.message='Your requested time is available. Select and confirm to book.';return 'available';}return 'unavailable';}
   const o=s.options.find(a=>a.id===confirmed);if(!o||!s.patient){s.message='Select a currently offered appointment.';return 'wait';}
   s.requested=o;

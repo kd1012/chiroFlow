@@ -1,4 +1,4 @@
-import {initial,run,publicState,local} from './workflow.server.mjs';
+import {initial,run,publicState,local,schedulingRevision} from './workflow.server.mjs';
 class HttpError extends Error {constructor(status,message){super(message);this.status=status;}}
 const env=(k,...fallback)=>{for(const name of [k,...fallback]){const v=process.env[name];if(v)return v;}throw new Error('Missing configuration: '+k);};
 const url=()=>env('SUPABASE_URL','VITE_SUPABASE_URL').replace(/\/$/,'');
@@ -29,7 +29,7 @@ export function parseListings(data){const seen=new Set();return (data.elements||
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleApi(req, t=new Tools(), authenticate=staff){const path=new URL(req.url).pathname;try{
- if(path==='/api/health'&&req.method==='GET')return json({status:'ok'});
+ if(path==='/api/health'&&req.method==='GET')return json({status:'ok',schedulingRevision});
  if(!['/api/dashboard','/api/receptionist'].includes(path))return json({error:'Not found'},404);
  const uid=await authenticate(req);
  if(t instanceof Tools)t=t.scoped(uid);
