@@ -2,6 +2,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { useState, useEffect, type ReactNode } from "react";
 import {
   Activity,
+  CalendarDays, Users, BarChart3,
   LayoutDashboard,
   Sparkles,
   Settings,
@@ -32,6 +33,8 @@ export function BrandMark() {
 export function ClinicShell({ children }: { children: ReactNode }) {
   const path = useLocation().pathname;
   const [mobile, setMobile] = useState(false);
+  const [activeTab, setActiveTab] = useState("");
+  useEffect(()=>{const sync=()=>setActiveTab(window.location.hash.slice(1));sync();window.addEventListener("hashchange",sync);return()=>window.removeEventListener("hashchange",sync);},[path]);
   const [settings, setSettings] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
           <nav className="mt-3 space-y-2">
             <Link
               to="/"
-              className={`nav-link ${path === "/" ? "active" : ""}`}
+              className={`nav-link ${path === "/" && !["calendar","patients","analytics"].includes(activeTab) ? "active" : ""}`}
               onClick={() => setMobile(false)}
             >
               <LayoutDashboard size={18} />
@@ -138,6 +141,7 @@ export function ClinicShell({ children }: { children: ReactNode }) {
               AI Receptionist
               <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />
             </Link>
+            {([{tab:"calendar",label:"Calendar",Icon:CalendarDays},{tab:"patients",label:"Patients",Icon:Users},{tab:"analytics",label:"Analytics",Icon:BarChart3}]).map(({tab,label,Icon})=><a key={tab} href={`/#${tab}`} className={`nav-link ${path==="/"&&activeTab===tab?"active":""}`} onClick={()=>setMobile(false)}><Icon size={18}/>{label}</a>)}
           </nav>
         </div>
         <div className="mt-6">

@@ -61,13 +61,22 @@ function Receptionist() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<WorkflowResult | null>(null);
   const [selection, setSelection] = useState("");
+  const [traceFilter, setTraceFilter] = useState("All");
   const end = useRef<HTMLDivElement>(null);
   const baseUrl = "/api";
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [messages, loading]);
   async function submit(confirmedOptionId?: string) {
+    if (loading) return;
     const message = input.trim();
+    if (!confirmedOptionId && /^(?:confirm|confirm appointment|confirm booking|confirm cancellation|confirm reschedule|yes,? book it)[.!]?$/i.test(message)) {
+      if (result?.managementAction === "cancel" && /confirm (?:booking|appointment|reschedule)|book it/i.test(message)) { setError("This is a cancellation request. Use Confirm cancellation or type confirm cancellation."); return; }
+      if (result?.managementAction !== "cancel" && /confirm cancellation/i.test(message)) { setError("No cancellation is currently offered."); return; }
+      if (selection || result?.options.length === 1) confirmedOptionId = selection || result?.options[0]?.id;
+      else { setError("Select one offered appointment before confirming."); return; }
+      setInput("");
+    }
     if (!confirmedOptionId && !message) {
       setError("Enter a patient message before sending.");
       return;
@@ -88,10 +97,10 @@ function Receptionist() {
         ...(confirmedOptionId ? { confirmedOptionId } : { message }),
       });
       setResult(response);
-      setSelection("");
+      setSelection(response.options.length === 1 ? response.options[0]?.id ?? "" : "");
       setMessages((m) => [...m, { role: "assistant", text: response.message }]);
       if (verifiedBooking(response.booking))
-        toast.success("Your appointment is verified and confirmed.");
+        toast.success(response.booking?.action === "cancelled" ? "Cancellation verified." : response.booking?.action === "rescheduled" ? "Rescheduling verified." : "Your appointment is verified and confirmed.");
     } catch (e) {
       const text =
         e instanceof Error ? e.message : "Unable to reach the AI service. No booking is confirmed.";
@@ -102,6 +111,7 @@ function Receptionist() {
     }
   }
   const completed = agents.filter((a) => result?.agents[a.name] === "Completed").length;
+  const skipped = agents.filter((a) => result?.agents[a.name] === "Skipped").length;
   return (
     <ClinicShell>
       <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
@@ -137,6 +147,7 @@ function Receptionist() {
                 title="Clear conversation"
                 disabled={loading}
                 onClick={() => {
+                  setTraceFilter("All");
                   setMessages([]);
                   setResult(null);
                   setSelection("");
@@ -163,7 +174,7 @@ function Receptionist() {
                     Patient intake · Appointment scheduling · Follow-up
                   </p>
                   <div className="mt-6 flex flex-wrap justify-center gap-2">
-                    {["I’m a new patient", "I’d like to book a visit"].map((text) => (
+                    {["My email is chiroflow.sample.1@example.com", "I’d like to book a visit", "referral"].map((text) => (
                       <Button
                         key={text}
                         variant="outline"
@@ -181,7 +192,7 @@ function Receptionist() {
                 </div>
               ) : (
                 messages.map((m, i) => (
-                  <div key={i} className={`chat-bubble ${m.role === "user" ? "user" : ""}`}>
+                  <div key={i} className={`chat-bubble shrink-0 ${m.role === "user" ? "user" : ""}`}>
                     <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold text-muted-foreground">
                       {m.role === "user" ? <UserRound size={12} /> : <Bot size={12} />}{" "}
                       {m.role === "user" ? "PATIENT" : "CHIROFLOW AI"}
@@ -199,72 +210,28 @@ function Receptionist() {
                   Contacting the clinic service…
                 </div>
               )}
-              <div ref={end} />
-            </div>
-            {error && (
-              <div
-                role="alert"
-                className="mx-5 mb-4 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
-              >
-                <AlertCircle size={16} className="mt-0.5 shrink-0" />
-                {error}
-              </div>
-            )}
-            <form
-              className="border-t p-5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submit();
-              }}
-            >
-              <div className="flex items-center gap-3">
-                <Input
-                  aria-label="Patient message"
-                  placeholder="Type a patient message…"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  disabled={loading}
-                  className="h-11 bg-background"
-                />
-                <Button
-                  type="submit"
-                  size="icon"
-                  className="h-11 w-11 shrink-0"
-                  aria-label="Send message"
-                  disabled={loading}
-                >
-                  {loading ? <LoaderCircle className="animate-spin" /> : <Send />}
-                </Button>
-              </div>
-              <div className="mt-3 flex justify-between gap-2 text-[10px] text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <ShieldCheck size={12} />
-                  Fictional patient information only
-                </span>
-                <span>30-minute appointments</span>
-              </div>
-            </form>
-          </section>
-          <section className="panel p-5">
+              {!loading && (result?.options.length || result?.referrals?.length || result?.booking) ? (
+          <section className="shrink-0 rounded-lg border bg-card p-4">
             <div className="flex items-center gap-2">
               <CalendarDays size={18} className="text-success" />
               <h2 className="section-title">Appointment availability</h2>
             </div>
             {result?.options.length ? (
               <>
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid gap-3">
                   {result.options.map((option) => (
                     <Button
                       key={option.id}
                       variant={selection === option.id ? "secondary" : "outline"}
                       className="h-auto justify-start whitespace-normal py-3 text-left"
+                      disabled={loading}
                       onClick={() => setSelection(option.id)}
                     >
                       <CalendarDays />
                       <span>
-                        {new Date(option.start).toLocaleString("en-CA", { timeZone: "America/Edmonton" })}
+                        {new Date(option.start).toLocaleString("en-CA", { timeZone: "America/Edmonton", dateStyle: "medium", timeStyle: "short" })}
                         <span className="mt-1 block text-[10px] text-muted-foreground">
-                          {option.alternative ? "Alternative time" : "Available appointment"} · 30
+                          {result.managementAction === "cancel" ? "Existing booking to cancel" : option.alternative ? "Alternative time" : "Available appointment"} · 30
                           minutes
                         </span>
                       </span>
@@ -278,10 +245,10 @@ function Receptionist() {
                   onClick={() => void submit(selection)}
                 >
                   <Check />
-                  Confirm selected appointment
+                  {result.managementAction === "cancel" ? "Confirm cancellation" : result.managementAction === "reschedule" ? "Confirm reschedule" : "Confirm selected appointment"}
                 </Button>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Availability will be rechecked before booking.
+                  {result.managementAction === "cancel" ? "The appointment will be verified before cancellation." : "Availability will be rechecked before the booking is saved."}
                 </p>
               </>
             ) : (
@@ -291,7 +258,7 @@ function Receptionist() {
                 </div>
                 <div>
                   <p className="text-xs font-medium">
-                    {baseUrl ? "Awaiting patient request" : "No live availability yet"}
+                    {baseUrl ? "No appointment currently offered" : "No live availability yet"}
                   </p>
                   <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
                     {baseUrl
@@ -301,33 +268,82 @@ function Receptionist() {
                 </div>
               </div>
             )}
-            {result?.referrals?.length ? <div className="mt-4 space-y-2"><h3 className="font-semibold">Nearby referral options</h3><p className="text-xs text-muted-foreground">OpenStreetMap contributors · Approximate straight-line distance from downtown Calgary · Availability not verified.</p>{result.referrals.map(r=><a key={r.id} href={r.url} target="_blank" rel="noreferrer" className="block rounded-md border p-3 text-sm hover:bg-muted">{r.name} · {r.distanceKm} km ↗</a>)}</div> : null}
+            {result?.referrals?.length ? <div className="mt-4 space-y-2"><h3 className="font-semibold">Nearby referral options</h3><p className="text-xs text-muted-foreground"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">© OpenStreetMap contributors</a> · Approximate straight-line distance from downtown Calgary · Availability not verified.</p>{result.referrals.map(r=><a key={r.id} href={r.url} target="_blank" rel="noreferrer" className="block rounded-md border p-3 text-sm hover:bg-muted">{r.name} · {r.distanceKm} km ↗ {r.retrievedAt && <span className="block text-xs text-muted-foreground">{r.cached ? "Cached · " : "Retrieved · "}{new Date(r.retrievedAt).toLocaleString()}</span>}</a>)}</div> : null}
             {result?.booking && verifiedBooking(result.booking) && (
               <div className="mt-4 rounded-md bg-success-soft p-4 text-success">
                 <p className="flex items-center gap-2 font-semibold">
                   <Check size={18} />
-                  Appointment confirmed
+                  {result.booking.action === "cancelled" ? "Appointment cancelled" : result.booking.action === "rescheduled" ? "Appointment rescheduled" : "Appointment confirmed"}
                 </p>
                 <p className="mt-2 text-sm">{result.booking.confirmation}</p>
               </div>
             )}
+          </section>
+              ) : null}
+              <div ref={end} />
+            </div>
+            {error && (
+              <div
+                role="alert"
+                className="mx-5 mb-4 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
+              >
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                {error}
+              </div>
+            )}
+            {result && !loading && !result.booking && <div className="flex flex-wrap gap-2 border-t px-5 py-3">{(result.managementAction ? ["discard changes"] : result.options.length ? ["Find the earliest available appointment", "referral"] : result.patient ? ["Earliest available appointment", "I prefer mornings next week", "Reschedule my appointment", "Cancel my appointment", "referral"] : result.message.includes("consent") ? ["I consent", "I do not consent"] : ["referral"]).map(text=><Button key={text} type="button" size="sm" variant="outline" onClick={()=>setInput(text)}>{text}</Button>)}</div>}
+            {result?.booking && <div className="border-t px-5 py-3"><Button variant="outline" onClick={()=>{setMessages([]);setResult(null);setTraceFilter("All");setSelection("");setError("");setInput("");}}>Start a new conversation</Button></div>}
+            <form
+              className="border-t p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit();
+              }}
+            >
+              <div className="flex items-center gap-3">
+                <Input
+                  aria-label="Patient message"
+                  placeholder="Type a patient message…"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  disabled={loading || !!result?.booking}
+                  className="h-11 bg-background"
+                />
+                <Button
+                  type="submit"
+                  size="icon"
+                  className="h-11 w-11 shrink-0"
+                  aria-label="Send message"
+                  disabled={loading || !!result?.booking}
+                >
+                  {loading ? <LoaderCircle className="animate-spin" /> : <Send />}
+                </Button>
+              </div>
+              <div className="mt-3 flex justify-between gap-2 text-[10px] text-muted-foreground">
+                <span className="flex items-center gap-1">
+                  <ShieldCheck size={12} />
+                  Fictional patient information only
+                </span>
+                <span>30-minute appointments</span>
+              </div>
+            </form>
           </section>
         </div>
         <aside className="space-y-6">
           <section className="panel p-5">
             <div className="flex items-center justify-between">
               <h2 className="section-title">Agent workflow</h2>
-              <span className="text-xs text-muted-foreground">{completed} / 4</span>
+              <span className="text-xs text-muted-foreground">{completed} completed · {skipped} skipped</span>
             </div>
-            <div className="mt-4 flex gap-1.5" aria-label={`${completed} of 4 agents completed`}>
+            <div className="mt-4 flex gap-1.5" aria-label={`${completed} completed, ${skipped} skipped`}>
               {agents.map((a) => (
                 <span
                   key={a.name}
-                  className={`h-1.5 flex-1 rounded-full ${result?.agents[a.name] === "Completed" ? "bg-primary" : "bg-muted"}`}
+                  className={`h-1.5 flex-1 rounded-full ${result?.agents[a.name] === "Completed" ? "bg-primary" : result?.agents[a.name] === "Skipped" ? "bg-muted-foreground/40" : "bg-muted"}`}
                 />
               ))}
             </div>
-            {result?.trace?.length ? <p className="mt-3 text-xs text-muted-foreground">Latest route: {result.trace.slice(-3).map(t=>`${t.node}: ${t.edge}`).join(" → ")}</p> : null}
+
             <div className="mt-2">
               {agents.map((a) => {
                 const status = result?.agents[a.name as AgentName] ?? "Waiting";
@@ -356,6 +372,11 @@ function Receptionist() {
                 );
               })}
             </div>
+          </section>
+          <section className="panel p-5">
+            <h2 className="section-title">Workflow inspector</h2>
+            <p className="mt-2 text-xs text-muted-foreground">Actual recorded server steps, not simulated agent activity. Select a node to inspect its events. Latest 40 steps.</p>
+            {result?.trace?.length ? <><div className="my-3 flex flex-wrap items-center gap-1 text-xs"><Button variant={traceFilter==="All"?"secondary":"outline"} size="sm" onClick={()=>setTraceFilter("All")}>All steps</Button>{agents.map(a=><button key={a.name} type="button" aria-pressed={traceFilter===a.name} onClick={()=>setTraceFilter(a.name)} className={`rounded border px-2 py-1 ${traceFilter===a.name?"ring-2 ring-primary":""} ${result.agents[a.name]==="Completed"?"bg-success-soft text-success":"text-muted-foreground"}`}>{a.name} · {result.agents[a.name]}</button>)}</div><div className="mb-3 space-y-2 rounded-lg border p-3 text-center text-xs"><div className="rounded bg-success-soft p-2 font-medium">Receptionist</div><div className="text-muted-foreground">↓ Patient identification</div><div className="grid grid-cols-2 gap-2"><div className={`rounded border p-2 ${result.trace.some(t=>t.edge==="new")?"border-primary bg-success-soft":"opacity-60"}`}>New → Intake</div><div className={`rounded border p-2 ${result.trace.some(t=>t.edge==="returning")?"border-primary bg-success-soft":"opacity-60"}`}>Returning → Skip intake</div></div><div className="text-muted-foreground">↓</div><div className={`rounded border p-2 font-medium ${result.agents.Scheduling==="Completed"?"bg-success-soft":"opacity-60"}`}>Scheduling</div><div className="grid grid-cols-2 gap-2"><div className={`rounded border p-2 ${result.trace.some(t=>["available","preferences"].includes(t.edge))?"border-primary bg-success-soft":"opacity-60"}`}>Free slot → Offer</div><div className={`rounded border p-2 ${result.trace.some(t=>t.edge==="unavailable")?"border-primary bg-success-soft":"opacity-60"}`}>Conflict → Alternatives</div></div><div className="text-muted-foreground">↓ Explicit confirmation</div><div className={`rounded border p-2 font-medium ${result.agents["Follow-up"]==="Completed"?"bg-success-soft":"opacity-60"}`}>Follow-up</div></div><div className="space-y-2 rounded-lg border p-3"><p className="text-xs font-semibold">Conditional decisions</p><p className="text-xs">Patient: {result.trace.some(t=>t.edge==="returning")?"Returning — intake skipped":result.trace.some(t=>t.edge==="new")?"New — intake required":"Not identified"}</p><p className="text-xs">Availability: {result.trace.some(t=>t.edge==="unavailable")?"Conflict — alternatives searched":result.trace.some(t=>["available","preferences"].includes(t.edge))?"Available options offered":"Not checked"}</p></div><ol className="mt-4 max-h-80 space-y-3 overflow-auto" aria-label="Execution timeline">{result.trace.filter(t=>traceFilter==="All"||t.node===traceFilter||(traceFilter==="Scheduling"&&["Alternatives","Referral","AwaitScheduling"].includes(t.node))||(traceFilter==="Intake"&&t.node==="AwaitIntake")).map((t,i)=><li key={i} className="border-l-2 border-primary pl-3"><div className="flex justify-between gap-2 text-xs font-medium"><span>{t.node}</span>{t.durationMs!==undefined&&<span className="text-muted-foreground">{t.durationMs} ms</span>}</div><p className="text-xs text-muted-foreground">{({new:"New patient — run intake",returning:"Existing patient — bypass intake",available:"Requested slot available",unavailable:"Conflict — search alternatives",preferences:"Preference search returned free slots",offer:"Alternative slots offered",registered:"Patient record saved",booked:"Booking verified",cancelled:"Cancellation verified",rescheduled:"Rescheduling verified",manage_choose:"Choose existing booking",manage_selected:"Existing booking selected",manage_conflict:"Change not confirmed — refresh",listed:"External directory records selected",listed_fallback:"Directory retrieved — nearest results (AI ranking unavailable)",error:"External directory unavailable",consent:"Awaiting explicit consent",done:"Workflow ended"} as Record<string,string>)[t.edge]??t.edge.replaceAll("_"," ")}</p></li>)}</ol></>:<p className="mt-4 text-xs text-muted-foreground">Send a message to see the actual execution path.</p>}
           </section>
           <section className="panel p-5">
             <h2 className="section-title">Patient details</h2>

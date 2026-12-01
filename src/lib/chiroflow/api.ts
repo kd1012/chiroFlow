@@ -1,4 +1,4 @@
-export type AgentStatus = "Waiting" | "Processing" | "Completed" | "Failed";
+export type AgentStatus = "Waiting" | "Processing" | "Completed" | "Failed" | "Skipped";
 export type AgentName = "Receptionist" | "Intake" | "Scheduling" | "Follow-up";
 export type AppointmentOption = { id: string; start: string; end: string; alternative: boolean };
 export type WorkflowResult = {
@@ -7,9 +7,10 @@ export type WorkflowResult = {
   agents: Record<AgentName, AgentStatus>;
   patient: { name: string; kind: "new" | "returning" } | null;
   options: AppointmentOption[];
-  referrals?: { id: string; name: string; distanceKm: number; url: string }[];
-  trace?: { node: string; edge: string }[];
-  booking: { id: string; verified: boolean; confirmation: string } | null;
+  referrals?: { id: string; name: string; distanceKm: number; url: string; retrievedAt?: string; cached?: boolean }[];
+  trace?: { node: string; edge: string; durationMs?: number }[];
+  managementAction?: "cancel" | "reschedule" | null;
+  booking: { id: string; verified: boolean; confirmation: string; action?: "cancelled" | "rescheduled" } | null;
 };
 export function verifiedBooking(booking: WorkflowResult["booking"]) {
   return Boolean(booking?.verified && booking.id);
@@ -49,10 +50,14 @@ export async function requestWorkflow(
     typeof result.conversationId !== "string" ||
     !result.agents ||
     !["Receptionist", "Intake", "Scheduling", "Follow-up"].every((name) =>
-      ["Waiting", "Processing", "Completed", "Failed"].includes(result.agents[name as AgentName]),
+      ["Waiting", "Processing", "Completed", "Failed", "Skipped"].includes(result.agents[name as AgentName]),
     )
   )
     throw new Error("The AI service returned an invalid workflow response.");
+  if (result.managementAction != null && !["cancel", "reschedule"].includes(result.managementAction))
+    throw new Error("The AI service returned an invalid appointment action.");
+  if (result.booking?.action != null && !["cancelled", "rescheduled"].includes(result.booking.action))
+    throw new Error("The AI service returned an invalid booking outcome.");
   if (result.booking && !verifiedBooking(result.booking))
     throw new Error("The booking could not be verified in Supabase. It is not confirmed.");
   return result;
