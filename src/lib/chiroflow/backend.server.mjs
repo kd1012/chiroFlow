@@ -23,7 +23,8 @@ export class Tools {
  verified(row,o,pid){if(!row?.id||row.patient_id!==pid||row.status!=='confirmed'||Date.parse(row.start_time)!==Date.parse(o.start)||Date.parse(row.end_time)!==Date.parse(o.end))throw Error('Booking verification failed');return {id:row.id,verified:true,confirmation:`Confirmed appointment: ${local(o.start).replace('T',' ')}–${local(o.end).slice(11)} Calgary time. Booking reference: ${row.id}.`};}
  async record(id){await this.db('PATCH','appointments',{id:'eq.'+id},{confirmation_generated:true});}
  async referrals(){// No patient identifiers are transmitted to the public directory. Fixed fictional Calgary clinic area.
-  const query='[out:json][timeout:6];(nwr(around:10000,51.0447,-114.0719)["healthcare"="chiropractor"]["name"];nwr(around:10000,51.0447,-114.0719)["healthcare:speciality"~"chiropract",i]["name"];nwr(around:10000,51.0447,-114.0719)["office"="chiropractor"]["name"];);out center 40;';
+  // A bounded local query reduces server work; include common OSM tagging variants.
+  const query='[out:json][timeout:12][bbox:50.9547,-114.215,51.1347,-113.9288];(nwr["healthcare"="chiropractor"]["name"];nwr["healthcare:speciality"~"chiropract",i]["name"];nwr["office"="chiropractor"]["name"];nwr["name"~"chiropract",i];);out center 80;';
   return fetchDirectory(query);
  }
 }
@@ -31,13 +32,23 @@ const directoryCache=new Map();
 export async function fetchDirectory(query,fetcher=fetch,now=Date.now()){
  const cache=directoryCache.get(query);if(cache&&now-cache.time<300000)return cache.rows;
  let empty=false;
- for(const endpoint of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter']){
-  try{const r=await fetcher(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','User-Agent':'ChiroFlow-Academic-Demo/1.0'},body:new URLSearchParams({data:query}),signal:AbortSignal.timeout(6500)});if(!r.ok)continue;const data=await r.json();if(!Array.isArray(data.elements)||data.remark)continue;const rows=parseListings(data).map(row=>({...row,retrievedAt:new Date(now).toISOString()}));if(rows.length){directoryCache.set(query,{time:now,rows});return rows;}empty=true;}catch{/* try next public endpoint */}
+ // Kumi and Private.coffee are the same service, not independent fallbacks.
+ for(const endpoint of ['https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter']){
+  try{
+   const target=endpoint+'?'+new URLSearchParams({data:query});
+   const r=await fetcher(target,{method:'GET',headers:{Accept:'application/json','User-Agent':'ChiroFlow-Academic-Demo/1.1'},signal:AbortSignal.timeout(15000)});
+   if(!r.ok){console.warn('ChiroFlow directory HTTP failure',new URL(endpoint).hostname,r.status);continue;}
+   const data=await r.json();
+   if(!Array.isArray(data.elements)||data.remark){console.warn('ChiroFlow directory invalid or incomplete response',new URL(endpoint).hostname);continue;}
+   const rows=parseListings(data).map(row=>({...row,retrievedAt:new Date(now).toISOString()}));
+   if(rows.length){directoryCache.set(query,{time:now,rows});return rows;}
+   empty=true;
+  }catch(e){console.warn('ChiroFlow directory request failed',new URL(endpoint).hostname,e?.name??'Error');}
  }
  if(cache&&now-cache.time<86400000)return cache.rows.map(row=>({...row,cached:true}));
  if(empty)return [];throw Error('Directory unavailable');
 }
-export function parseListings(data){const seen=new Set();return (data.elements||[]).flatMap(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon,name=e.tags?.name;if(typeof name!=='string'||!Number.isFinite(lat)||!Number.isFinite(lon)||!['node','way','relation'].includes(e.type)||!Number.isSafeInteger(e.id)||seen.has(name.toLowerCase()))return [];seen.add(name.toLowerCase());const km=Math.hypot((lat-51.0447)*111,(lon+114.0719)*70);return [{id:e.type+'/'+e.id,name:name.slice(0,150),distanceKm:Math.round(km*10)/10,url:'https://www.openstreetmap.org/'+e.type+'/'+e.id}];}).sort((a,b)=>a.distanceKm-b.distanceKm).slice(0,10);}
+export function parseListings(data){const seen=new Set();return (data.elements||[]).flatMap(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon,name=e.tags?.name;if(typeof name!=='string'||!Number.isFinite(lat)||!Number.isFinite(lon)||!['node','way','relation'].includes(e.type)||!Number.isSafeInteger(e.id)||seen.has(name.toLowerCase()))return [];seen.add(name.toLowerCase());const km=Math.hypot((lat-51.0447)*111,(lon+114.0719)*70);if(km>10)return [];return [{id:e.type+'/'+e.id,name:name.slice(0,150),distanceKm:Math.round(km*10)/10,url:'https://www.openstreetmap.org/'+e.type+'/'+e.id}];}).sort((a,b)=>a.distanceKm-b.distanceKm).slice(0,10);}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleApi(req, t=new Tools(), authenticate=staff){const path=new URL(req.url).pathname;try{
