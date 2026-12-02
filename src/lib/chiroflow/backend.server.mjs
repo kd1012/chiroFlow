@@ -24,7 +24,7 @@ export class Tools {
  async record(id){await this.db('PATCH','appointments',{id:'eq.'+id},{confirmation_generated:true});}
  async referrals(){// No patient identifiers are transmitted to the public directory. Fixed fictional Calgary clinic area.
   // A bounded local query reduces server work; include common OSM tagging variants.
-  const query='[out:json][timeout:12][bbox:50.9547,-114.215,51.1347,-113.9288];(nwr["healthcare"="chiropractor"]["name"];nwr["healthcare:speciality"~"chiropract",i]["name"];nwr["office"="chiropractor"]["name"];nwr["name"~"chiropract",i];);out center 80;';
+  const query='[out:json][timeout:10][bbox:50.9547,-114.215,51.1347,-113.9288];(nwr["healthcare"="chiropractor"]["name"];nwr["healthcare:speciality"~"chiropract",i]["name"];nwr["office"="chiropractor"]["name"];nwr["name"~"chiropract",i];);out center 80;';
   return fetchDirectory(query);
  }
 }
@@ -32,27 +32,28 @@ const directoryCache=new Map();
 export async function fetchDirectory(query,fetcher=fetch,now=Date.now()){
  const cache=directoryCache.get(query);if(cache&&now-cache.time<300000)return cache.rows;
  let empty=false;
- // Kumi and Private.coffee are the same service, not independent fallbacks.
- for(const endpoint of ['https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter']){
+ // North America extract (daily updates), then independent global provider.
+ const failures=[];
+ for(const endpoint of ['https://ovp.dresel.systems/api-na/interpreter','https://overpass.private.coffee/api/interpreter']){
   try{
    const target=endpoint+'?'+new URLSearchParams({data:query});
-   const r=await fetcher(target,{method:'GET',headers:{Accept:'application/json','User-Agent':'ChiroFlow-Academic-Demo/1.1'},signal:AbortSignal.timeout(15000)});
-   if(!r.ok){console.warn('ChiroFlow directory HTTP failure',new URL(endpoint).hostname,r.status);continue;}
+   const r=await fetcher(target,{method:'GET',headers:{Accept:'application/json','User-Agent':'ChiroFlow-Academic-Demo/1.1'},signal:AbortSignal.timeout(12000)});
+   if(!r.ok){failures.push(new URL(endpoint).hostname+' HTTP '+r.status);console.warn('ChiroFlow directory HTTP failure',new URL(endpoint).hostname,r.status);continue;}
    const data=await r.json();
-   if(!Array.isArray(data.elements)||data.remark){console.warn('ChiroFlow directory invalid or incomplete response',new URL(endpoint).hostname);continue;}
+   if(!Array.isArray(data.elements)||data.remark){failures.push(new URL(endpoint).hostname+' incomplete response');console.warn('ChiroFlow directory invalid or incomplete response',new URL(endpoint).hostname,String(data.remark??'missing elements').slice(0,300));continue;}
    const rows=parseListings(data).map(row=>({...row,retrievedAt:new Date(now).toISOString()}));
    if(rows.length){directoryCache.set(query,{time:now,rows});return rows;}
    empty=true;
-  }catch(e){console.warn('ChiroFlow directory request failed',new URL(endpoint).hostname,e?.name??'Error');}
+  }catch(e){failures.push(new URL(endpoint).hostname+' '+(e?.name??'Error'));console.warn('ChiroFlow directory request failed',new URL(endpoint).hostname,e?.name??'Error',e?.cause?.code??'',String(e?.message??'').slice(0,200));}
  }
  if(cache&&now-cache.time<86400000)return cache.rows.map(row=>({...row,cached:true}));
- if(empty)return [];throw Error('Directory unavailable');
+ if(empty)return [];console.error('ChiroFlow directory exhausted',failures.join('; '));throw Error('Directory unavailable: '+failures.join('; '));
 }
 export function parseListings(data){const seen=new Set();return (data.elements||[]).flatMap(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon,name=e.tags?.name;if(typeof name!=='string'||!Number.isFinite(lat)||!Number.isFinite(lon)||!['node','way','relation'].includes(e.type)||!Number.isSafeInteger(e.id)||seen.has(name.toLowerCase()))return [];seen.add(name.toLowerCase());const km=Math.hypot((lat-51.0447)*111,(lon+114.0719)*70);if(km>10)return [];return [{id:e.type+'/'+e.id,name:name.slice(0,150),distanceKm:Math.round(km*10)/10,url:'https://www.openstreetmap.org/'+e.type+'/'+e.id}];}).sort((a,b)=>a.distanceKm-b.distanceKm).slice(0,10);}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function handleApi(req, t=new Tools(), authenticate=staff){const path=new URL(req.url).pathname;try{
- if(path==='/api/health'&&req.method==='GET')return json({status:'ok',schedulingRevision,productRevision:'phase-1-2-v1'});
+ if(path==='/api/health'&&req.method==='GET')return json({status:'ok',schedulingRevision,productRevision:'phase-1-2-v1',directoryRevision:'referral-v3'});
  if(!['/api/dashboard','/api/receptionist','/api/appointments/manage','/api/demo-data'].includes(path))return json({error:'Not found'},404);
  const uid=await authenticate(req);
  if(t instanceof Tools)t=t.scoped(uid);
