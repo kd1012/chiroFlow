@@ -1,10 +1,9 @@
 // Explicit graph executor: named AI nodes, deterministic conditional edges and persisted turn state.
-const TZ='America/Edmonton';
+import { wall } from './clinic-utils.mjs';
 export const schedulingRevision='date-fix-v3';
 export const names=['Receptionist','Intake','Scheduling','Follow-up'];
 export const initial=()=>({stage:'Receptionist',agents:Object.fromEntries(names.map(n=>[n,'Waiting'])),patient:null,details:{},options:[],referrals:[],booking:null,message:'',trace:[]});
-const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-export function local(instant){const p=Object.fromEntries(fmt.formatToParts(new Date(instant)).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;}
+export function local(instant){return wall(instant);}
 export function slot(value,now=Date.now()){
  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:(00|30)$/.test(value))return null;
  const wall=Date.parse(value+'Z'); if(!Number.isFinite(wall))return null;

@@ -1,6 +1,9 @@
 const tz='America/Edmonton';
 const format=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-export function wall(instant){const p=Object.fromEntries(format.formatToParts(new Date(instant)).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;}
+// Alberta adopted permanent UTC-06 in 2026 (IANA tzdata 2026c).
+// Keep post-transition scheduling consistent even on runtimes with older tzdata.
+const permanentOffsetStart=Date.parse('2026-03-08T09:00:00Z');
+export function wall(instant){const date=new Date(instant);if(date.getTime()>=permanentOffsetStart)return new Date(date.getTime()-6*3600000).toISOString().slice(0,16);const p=Object.fromEntries(format.formatToParts(new Date(instant)).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;}
 export function addDays(day,n){return new Date(Date.parse(day+'T12:00Z')+n*86400000).toISOString().slice(0,10);}
 export function calendarDays(day,mode){if(mode==='day')return [day];if(mode==='week'){const d=new Date(day+'T12:00Z').getUTCDay();const start=addDays(day,-((d+6)%7));return Array.from({length:7},(_,i)=>addDays(start,i));}const start=day.slice(0,7)+'-01';const offset=(new Date(start+'T12:00Z').getUTCDay()+6)%7;return Array.from({length:42},(_,i)=>addDays(start,i-offset));}
 export function calendarShift(day,mode,direction){if(mode==='month'){const d=new Date(day+'T12:00Z');d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+direction);return d.toISOString().slice(0,10);}return addDays(day,direction*(mode==='week'?7:1));}

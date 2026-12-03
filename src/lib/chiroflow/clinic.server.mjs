@@ -19,15 +19,29 @@ export async function manageAppointment(t,b){
  return {appointment:result,message:b.action==='cancel'?'Appointment cancelled.':'Appointment rescheduled. New time: '+local(result.start_time).replace('T',' ')+' Calgary time.'};
 }
 export async function seedDemo(t,now=Date.now()){
- // Stable fictional addresses and one booking per sample patient. Only empty sample histories are populated.
+ // Keep the original sample addresses for the walkthrough; each later load adds new records.
  const names=['Avery Brooks','Jordan Ellis','Morgan Reed','Riley Chen','Taylor Park','Casey Lane','Jamie Bell','Alex Quinn'];
- let created=0,booked=0;
+ const extraNames=['Cameron Hayes','Drew Foster','Skyler Grant','Reese Morgan','Parker Wells','Rowan Hayes','Blake Sutton','Finley Shaw'];
+ const batch=crypto.randomUUID();
+ const wall=Date.parse(local(now).slice(0,10)+'T09:00Z');
+ // Fetch the occupied intervals once. The database still enforces conflicts at insertion.
+ const busy=await t.busy(new Date(now).toISOString(),new Date(now+31*86400000).toISOString());
+ let created=0,booked=0,cursor=0;
  for(let i=0;i<names.length;i++){
-  const email=`chiroflow.sample.${i+1}@example.com`;let patient=await t.patient(email);
-  if(!patient){const [first_name,last_name]=names[i].split(' ');patient=await t.register({email,first_name,last_name,phone:`40355501${String(i+20).padStart(2,'0')}`});created++;}
-  const existing=await t.db('GET','appointments',{patient_id:'eq.'+patient.id,limit:'1'});if(existing.length)continue;
-  const wall=Date.parse(local(now).slice(0,10)+'T09:00Z');
-  for(let j=i*3;j<384;j++){const o=slot(new Date(wall+j*1800000).toISOString().slice(0,16),now);if(!o||!await t.available(o))continue;const row=await t.book(patient.id,o,patient.id);if(row){t.verified(row,o,patient.id);booked++;break;}}
+  const original=`chiroflow.sample.${i+1}@example.com`;
+  const exists=await t.patient(original);
+  const email=exists?`chiroflow.sample.${batch}.${i+1}@example.com`:original;
+  const [first_name,last_name]=(exists?extraNames[i]:names[i]).split(' ');
+  const patient=await t.register({email,first_name,last_name,phone:`40355501${String(i+(exists?40:20)).padStart(2,'0')}`});
+  created++;
+  // Continue after the last attempted slot, rather than repeatedly scanning occupied times.
+  cursor=Math.max(cursor,i*3);
+  for(;cursor<30*48;cursor++){
+   const o=slot(new Date(wall+cursor*1800000).toISOString().slice(0,16),now);
+   if(!o||busy.some(a=>Date.parse(a.start_time)<Date.parse(o.end)&&Date.parse(a.end_time)>Date.parse(o.start)))continue;
+   const row=await t.book(patient.id,o,patient.id);
+   if(row){t.verified(row,o,patient.id);busy.push(row);booked++;cursor++;break;}
+  }
  }
  return {created,booked,message:`Sample workspace updated: ${created} patients and ${booked} appointments added. Existing sample bookings are preserved.`};
 }
