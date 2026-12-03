@@ -1,6 +1,6 @@
 // Explicit graph executor: named AI nodes, deterministic conditional edges and persisted turn state.
 const TZ='America/Edmonton';
-export const schedulingRevision='date-fix-v2';
+export const schedulingRevision='date-fix-v3';
 export const names=['Receptionist','Intake','Scheduling','Follow-up'];
 export const initial=()=>({stage:'Receptionist',agents:Object.fromEntries(names.map(n=>[n,'Waiting'])),patient:null,details:{},options:[],referrals:[],booking:null,message:'',trace:[]});
 const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
@@ -13,19 +13,24 @@ export function slot(value,now=Date.now()){
  return {id:crypto.randomUUID(),start:new Date(t).toISOString(),end:new Date(t+1800000).toISOString(),alternative:false};
 }
 // Parse explicitly supplied local timestamps independently of model output.
-export function explicitStart(input){
+const monthNames=['january','february','march','april','may','june','july','august','september','october','november','december'];
+const pad=n=>String(n).padStart(2,'0');
+// Explicit date and time parts are kept across turns, independent of the model.
+export function dateParts(input,now=Date.now()){
  const text=String(input??'').trim();
- const iso=text.match(/\b(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?:\s*(AM|PM))?\b/i);
- const named=text.match(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(AM|PM)\b/i);
- if(!iso&&!named)return null;
- const months=['january','february','march','april','may','june','july','august','september','october','november','december'];
- const pad=n=>String(n).padStart(2,'0');
- const day=iso?iso[1]:`${named[3]}-${pad(months.indexOf(named[1].toLowerCase())+1)}-${pad(named[2])}`;
- let hour=Number(iso?iso[2]:named[4]);const minute=iso?iso[3]:(named[5]||'00');const meridiem=iso?iso[4]:named[6];
- if(meridiem){if(hour<1||hour>12)return 'invalid';hour=hour%12+(meridiem.toUpperCase()==='PM'?12:0);}
- if(hour>23||Number(minute)>59)return 'invalid';
- return `${day}T${pad(hour)}:${minute}`;
+ const iso=text.match(/\b(\d{4}-\d{2}-\d{2})(?=\b|T)/i);
+ const named=text.match(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i);
+ let date=null,rest=text;
+ if(iso){date=iso[1];rest=text.slice(iso.index+iso[0].length).replace(/^T/i,'');}
+ else if(named){const year=named[3]??local(now).slice(0,4);date=`${year}-${pad(monthNames.findIndex(m=>m.startsWith(named[1].toLowerCase().slice(0,3)))+1)}-${pad(named[2])}`;rest=text.slice(named.index+named[0].length);}
+ if(date&&(!Number.isFinite(Date.parse(date+'T00:00Z'))||new Date(date+'T00:00Z').toISOString().slice(0,10)!==date))return {invalid:true};
+ const clock=rest.match(/(?:^|\b)(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)(?![a-z])/i)||rest.match(/\b(\d{1,2}):(\d{2})\b/);
+ let time=null;
+ if(clock){let h=Number(clock[1]),m=Number(clock[2]??0);if(clock[3]){if(h<1||h>12)return {invalid:true};h=h%12+(clock[3].toLowerCase().startsWith('p')?12:0);}if(h>23||m>59)return {invalid:true};time=pad(h)+':'+pad(m);}
+ return {date,time};
 }
+const rangeRequest=input=>/\b(?:after|before|between|earliest|first available|next available|any time|anytime)\b/i.test(input);
+export function explicitStart(input){const p=dateParts(input);return p.invalid?'invalid':p.date&&p.time&&!rangeRequest(input)?p.date+'T'+p.time:null;}
 const overlap=(a,b)=>Date.parse(a.start)<Date.parse(b.end_time)&&Date.parse(a.end)>Date.parse(b.start_time);
 export function alternatives(requested,busy,now=Date.now()){
  const wall=Date.parse(local(requested.start)+'Z');const out=[];
@@ -74,13 +79,13 @@ export const nodes={
  async AwaitScheduling(s){s.stage='Scheduling';return 'pause';},
  async Scheduling(s,t,input,confirmed,forceReferral=false){s.referrals=[];mark(s,'Scheduling');
   if(!confirmed&&/^(?:confirm|confirm appointment|confirm booking|confirm cancellation|confirm reschedule|yes,? book it)[.!]?$/i.test(input.trim())){if((s.management?.action==='cancel'&&/confirm (?:booking|appointment|reschedule)|book it/i.test(input))||(s.management?.action!=='cancel'&&/confirm cancellation/i.test(input))){s.message='That confirmation does not match the offered action. Use the confirmation button.';return 'wait';}if(s.options.length===1)confirmed=s.options[0].id;else{s.message='Please select one of the offered appointment times before confirming.';return 'wait';}}
-  if(!confirmed&&/^(?:start over|discard changes|never mind|nevermind)[.!]?$/i.test(input.trim())){s.management=null;s.options=[];s.message=s.patient?askTime:'Please provide the patient email before booking.';return 'wait';}
+  if(!confirmed&&/^(?:start over|discard changes|never mind|nevermind)[.!]?$/i.test(input.trim())){s.management=null;s.options=[];s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;s.message=s.patient?askTime:'Please provide the patient email before booking.';return 'wait';}
   // Existing appointment management is scoped to the identified patient and requires a second confirmation.
   if(!confirmed){
    const action=/\b(?:reschedule|move|change)\b.{0,45}\b(?:appointment|booking|visit)\b/i.test(input)||/^reschedule[.!]?$/i.test(input.trim())?'reschedule':/\bcancel\b.{0,30}\b(?:appointment|booking|visit)\b/i.test(input)||/^cancel[.!]?$/i.test(input.trim())?'cancel':null;
    if(action&&s.patient&&/\b(?:do not|don't|not|never)\s+(?:cancel|reschedule|move|change)\b/i.test(input)){s.message='No appointment has been changed. Choose a different action or continue booking.';return 'wait';}
    if(action&&s.patient&&!(s.management?.target&&s.management.action===action&&action==='reschedule')){
-    s.options=[];s.management=null;const appointments=await t.appointmentsForPatient(s.patient.id);
+    s.options=[];s.management=null;s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;const appointments=await t.appointmentsForPatient(s.patient.id);
     if(!appointments.length){s.message='No upcoming confirmed appointments were found for this patient.';return 'wait';}
     s.management={action,appointments,target:null};
     if(appointments.length===1){selectManaged(s,appointments[0]);if(action!=='reschedule'||explicitStart(input)===null)return 'manage_selected';}
@@ -89,13 +94,28 @@ export const nodes={
    if(s.management&&!s.management.target){const choice=input.trim().match(/^(?:choose\s+|select\s+)?(\d+)$/i);const target=choice?s.management.appointments[Number(choice[1])-1]:null;if(!target){s.message=managementPrompt(s.management);return 'wait';}selectManaged(s,target);return 'manage_selected';}
    if(s.management?.action==='cancel'){s.message='Use the confirmation button to cancel the selected appointment, or type discard changes to keep it.';return 'wait';}
   }
-  if(!confirmed){const explicit=explicitStart(input);let x={};
+  if(!confirmed){const parts=dateParts(input);const full=explicitStart(input);let explicit=full;let x={};
+   const referralRequest=forceReferral||/\breferral\b|other clinics|nearby clinics|another (?:chiropractic )?clinic/i.test(input);
+   const flexible=rangeRequest(input)||/\b(?:mornings?|afternoons?)\b/i.test(input)&&!full||/\bprefer\b/i.test(input)&&!parts.time&&!parts.date;
+   const relativeDate=!parts.date&&/\b(?:today|tomorrow|next|this|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(input);
+   const standaloneTime=parts.time&&!relativeDate&&(Boolean(s.pendingDate)||/^(?:(?:at|around)\s+)?\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\s*(?:please)?[.!]?$/i.test(input.trim()));
+   if(referralRequest||flexible||relativeDate){s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;}
+   else if(parts.invalid){s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;}
+   else if(parts.date||standaloneTime){
+    if(parts.date){s.pendingDate=parts.date;s.pendingTime=parts.time??(s.pendingDateAwaited? s.pendingTime:null);}
+    else if(parts.time)s.pendingTime=parts.time;
+    if(s.pendingDate&&s.pendingTime)explicit=s.pendingDate+'T'+s.pendingTime;
+   }
+   const partial=!referralRequest&&!flexible&&!relativeDate&&!parts.invalid&&!explicit&&(parts.date||standaloneTime||(s.pendingDate&&/^\d{1,2}[.!]?$/.test(input.trim())));
    // Preserve the Scheduling AI call, but never make an explicit timestamp depend on model output.
-   try{x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Return exactly {"start": "YYYY-MM-DDTHH:MM" or null, "intent": "referral" or "book", "preferences": {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "after": "HH:MM", "before": "HH:MM", "weekdays": [1,2,3,4,5]} or null}. For flexible requests use preferences, resolving relative dates in Calgary; before is latest allowed start. Extract the requested Calgary local date/time into the key start. Use a 24-hour clock, no timezone suffix. Do not invent a time.',input);}catch(e){if(explicit===null&&!/^(?:find (?:me )?(?:the )?)?(?:what(?:'s| is) the )?(?:earliest|first|next) available(?: appointment| time| slot)?[?.!]?$/i.test(input.trim()))throw e;trace(s,'Scheduling','explicit_date_fallback');}
-   if(forceReferral||/\breferral\b|other clinics|nearby clinics|another (?:chiropractic )?clinic/i.test(input)||(explicit===null&&x?.intent==='referral'&&/clinic|refer|provider/i.test(input))){s.options=[];s.management=null;return 'referral';}
+   try{x=await t.ai('Scheduling','Current Calgary date/time: '+local(Date.now())+'. Return exactly {"start": "YYYY-MM-DDTHH:MM" or null, "intent": "referral" or "book", "preferences": {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "after": "HH:MM", "before": "HH:MM", "weekdays": [1,2,3,4,5]} or null}. For flexible requests use preferences, resolving relative dates in Calgary; before is latest allowed start. Extract the requested Calgary local date/time into the key start. Use a 24-hour clock, no timezone suffix. Do not invent a time.',input);}catch(e){if(explicit===null&&!partial&&!referralRequest&&!/^(?:find (?:me )?(?:the )?)?(?:what(?:'s| is) the )?(?:earliest|first|next) available(?: appointment| time| slot)?[?.!]?$/i.test(input.trim()))throw e;trace(s,'Scheduling','explicit_date_fallback');}
+   if(referralRequest||(explicit===null&&!partial&&x?.intent==='referral'&&/clinic|refer|provider/i.test(input))){s.options=[];s.management=null;return 'referral';}
    if(!s.patient){s.stage='Receptionist';s.message='Please provide the patient email before booking.';return 'wait';}
+   if(partial){s.options=[];s.pendingDateAwaited=!s.pendingDate;s.message=s.pendingDate?`What time on ${s.pendingDate} would you prefer? Enter HH:MM or a time such as 10 AM (Calgary time).`:`What date would you prefer for ${s.pendingTime}? Enter YYYY-MM-DD.`;return 'wait';}
+   if(explicit){s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;}
+   else if(!partial){s.pendingDate=null;s.pendingTime=null;s.pendingDateAwaited=false;}
    const earliest=/^(?:find (?:me )?(?:the )?)?(?:what(?:'s| is) the )?(?:earliest|first|next) available(?: appointment| time| slot)?[?.!]?$/i.test(input.trim());
-   const candidate=earliest?null:explicit??(typeof x?.start==='string'?explicitStart(x.start):null);
+   const candidate=earliest||(flexible&&x?.preferences)?null:explicit??(typeof x?.start==='string'?explicitStart(x.start):null);
    if(explicit===null&&!candidate&&(x?.preferences||earliest)){const p=earliest?{from:local(Date.now()).slice(0,10),to:local(Date.now()+7*86400000).slice(0,10)}:x.preferences;s.options=await preferredSlots(t,p);s.message=s.options.length?'Here are available times matching your requested preferences. Select one to confirm.':'No matching appointments were found, or the preferences were incomplete. Try a specific date or a shorter date range.';return s.options.length?'preferences':'wait';}
    const o=slot(candidate);if(!o){s.options=[];s.message=candidate?'That date or time is outside our booking rules. '+askTime+' Appointments must be within 90 days.':askTime+' Appointments must be within 90 days.';return 'wait';}
    s.requested=o; if(s.management?.target&&Date.parse(o.start)===Date.parse(s.management.target.start_time)){s.options=[];s.message='That is the current appointment time. Please choose a different time.';return 'wait';} if(await t.available(o)){s.options=[o];s.message=s.management?.action==='reschedule'?'Your requested replacement time is available. Select and confirm to reschedule.':'Your requested time is available. Select and confirm to book.';return 'available';}return 'unavailable';}
